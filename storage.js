@@ -23,6 +23,9 @@ const BACKGROUND_SIZE_KEY = 'newtab_background_size';
 const WRITER_ID_KEY = 'sync_writer_id';
 const SCHEMA_VERSION = 1;
 
+/** chrome.storage.sync per-item limit (QUOTA_BYTES_PER_ITEM). All state lives in one item. */
+const SYNC_ITEM_QUOTA_BYTES = 8192;
+
 /** @typedef {{ id: string, name: string, url: string }} Shortcut */
 /** @typedef {{ id: string, name: string, shortcuts: Shortcut[] }} Group */
 /** @typedef {{ version: number, groups: Group[], shortcuts: Shortcut[] }} AppState */
@@ -125,17 +128,61 @@ async function saveAll(state, provenance = null) {
     ? { [STORAGE_KEY]: { ...validated, __sync: provenance } }
     : localPayload;
 
+  const writeLocal = new Promise((resolve, reject) => chrome.storage.local.set(localPayload, () => {
+    const err = chrome.runtime?.lastError;
+    err ? reject(err) : resolve();
+  }));
+
+  // Chrome rejects a sync item over the per-item quota. Keep the local copy and
+  // report a recognizable error instead of attempting a write that cannot succeed.
+  const bytes = syncItemBytes(STORAGE_KEY, syncPayload[STORAGE_KEY]);
+  if (bytes > SYNC_ITEM_QUOTA_BYTES) {
+    await writeLocal;
+    throw syncQuotaError(bytes);
+  }
+
   await Promise.all([
-    new Promise((resolve, reject) => chrome.storage.local.set(localPayload, () => {
-      const err = chrome.runtime?.lastError;
-      err ? reject(err) : resolve();
-    })),
+    writeLocal,
     new Promise((resolve, reject) => chrome.storage.sync.set(syncPayload, () => {
       const err = chrome.runtime?.lastError;
-      err ? reject(err) : resolve();
+      if (!err) return resolve();
+      reject(isQuotaMessage(err.message) ? syncQuotaError(bytes) : err);
     })),
   ]);
   return validated;
+}
+
+/**
+ * Size of one sync item as Chrome counts it: key length plus the JSON of the value, in UTF-8 bytes.
+ * @param {string} key
+ * @param {unknown} value
+ * @returns {number}
+ */
+function syncItemBytes(key, value) {
+  return new TextEncoder().encode(key + JSON.stringify(value)).length;
+}
+
+/** @param {unknown} message */
+function isQuotaMessage(message) {
+  return typeof message === 'string' && message.includes('QUOTA_BYTES');
+}
+
+/** @param {number} bytes */
+function syncQuotaError(bytes) {
+  const err = new Error(`Shortcuts are ${bytes} bytes; Chrome sync allows ${SYNC_ITEM_QUOTA_BYTES} per item`);
+  err.name = 'SyncQuotaError';
+  err.bytes = bytes;
+  err.limit = SYNC_ITEM_QUOTA_BYTES;
+  return err;
+}
+
+/**
+ * True if a save failed because the data no longer fits in Chrome sync.
+ * @param {unknown} err
+ * @returns {boolean}
+ */
+function isSyncQuotaError(err) {
+  return !!err && err.name === 'SyncQuotaError';
 }
 
 /**
@@ -542,4 +589,4 @@ async function readBackgroundSize() {
   });
 }
 
-export { init, saveAll, onChange, newId, validate, debounce, createSyncer, saveBackground, readBackground, clearBackground, saveBackgroundSize, readBackgroundSize };
+export { init, saveAll, isSyncQuotaError, SYNC_ITEM_QUOTA_BYTES, onChange, newId, validate, debounce, createSyncer, saveBackground, readBackground, clearBackground, saveBackgroundSize, readBackgroundSize };

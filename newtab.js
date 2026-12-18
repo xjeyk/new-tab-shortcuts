@@ -6,7 +6,7 @@
  * at boot — never re-attached on re-renders, so it can't accumulate.
  */
 
-import { init, onChange, newId, validate, createSyncer, saveBackground, readBackground, clearBackground, saveBackgroundSize, readBackgroundSize } from './storage.js';
+import { init, onChange, isSyncQuotaError, newId, validate, createSyncer, saveBackground, readBackground, clearBackground, saveBackgroundSize, readBackgroundSize } from './storage.js';
 import { moveItemInList } from './reorder.js';
 
 // ---------------------------------------------------------------------------
@@ -802,7 +802,12 @@ function persist() {
   // of leaking an unhandled rejection from the debounced write.
   (syncer ? Promise.resolve(syncer) : syncerPromise)
     .then(s => s.persist(state))
-    .catch(err => console.error('Failed to persist shortcuts:', err));
+    .catch(err => {
+      console.error('Failed to persist shortcuts:', err);
+      if (isSyncQuotaError(err)) {
+        showToast('Too many shortcuts to sync. Changes are saved on this device only.', 'error', 6000);
+      }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -927,7 +932,7 @@ function handleImportFile(e) {
   reader.readAsText(file);
 }
 
-function showToast(message, type) {
+function showToast(message, type, durationMs = 2500) {
   const existing = document.getElementById('import-toast');
   if (existing) existing.remove();
 
@@ -940,7 +945,7 @@ function showToast(message, type) {
   setTimeout(() => {
     toast.classList.add('toast-fade');
     toast.addEventListener('transitionend', () => toast.remove(), { once: true });
-  }, 2500);
+  }, durationMs);
 }
 
 // ---------------------------------------------------------------------------

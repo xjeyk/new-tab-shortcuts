@@ -239,6 +239,43 @@ describe('saveAll', () => {
     expect(chrome.storage.local.set).toHaveBeenCalledTimes(1);
     expect(chrome.storage.sync.set).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps the local copy and skips sync when state exceeds the per-item quota', async () => {
+    const { saveAll, isSyncQuotaError, SYNC_ITEM_QUOTA_BYTES } = await import('../storage.js');
+    mockSetsOk();
+
+    const shortcuts = Array.from({ length: 120 }, (_, i) => ({
+      id: `s${i}`, name: `Site ${i}`, url: `https://www.example${i}.com/some/long/path`,
+    }));
+    const big = { version: 1, groups: [{ id: 'g1', name: 'G', shortcuts }], shortcuts: [] };
+
+    const err = await saveAll(big).catch(e => e);
+
+    expect(isSyncQuotaError(err)).toBe(true);
+    expect(err.bytes).toBeGreaterThan(SYNC_ITEM_QUOTA_BYTES);
+    expect(chrome.storage.local.set).toHaveBeenCalledTimes(1);
+    expect(chrome.storage.sync.set).not.toHaveBeenCalled();
+  });
+
+  it('maps a Chrome QUOTA_BYTES error from sync.set to a sync quota error', async () => {
+    const { saveAll, isSyncQuotaError } = await import('../storage.js');
+    chrome.storage.local.set.mockImplementation((obj, cb) => cb && cb());
+    chrome.storage.sync.set.mockImplementation((obj, cb) => {
+      chrome.runtime = { lastError: { message: 'QUOTA_BYTES_PER_ITEM quota exceeded' } };
+      cb();
+      delete chrome.runtime;
+    });
+
+    const err = await saveAll({ version: 1, groups: [], shortcuts: [] }).catch(e => e);
+
+    expect(isSyncQuotaError(err)).toBe(true);
+  });
+
+  it('does not treat other errors as quota errors', async () => {
+    const { isSyncQuotaError } = await import('../storage.js');
+    expect(isSyncQuotaError(new Error('network'))).toBe(false);
+    expect(isSyncQuotaError(undefined)).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------
