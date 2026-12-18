@@ -54,7 +54,9 @@ Data is stored in two places simultaneously:
 
 **On first load on a new device:** the page shows a skeleton for ~100–300 ms while sync data is fetched, then renders your shortcuts. On subsequent loads, the local cache makes rendering instant.
 
-**Storage limits:** `chrome.storage.sync` allows up to 100 KB of data and 512 items. This is more than enough for hundreds of shortcuts.
+**Storage limits:** `chrome.storage.sync` allows 100 KB in total, but caps each item at 8 KB. All groups and shortcuts are saved as one item (`newtab_data`), so 8 KB is the real ceiling: roughly 60–70 shortcuts with typical names and URLs, fewer if the URLs are long.
+
+If a save goes over that limit, Chrome rejects the sync write. The change is still kept in `chrome.storage.local` on this device, but it does not reach your other devices, and the only sign is an error in the page's console. The background image is stored locally only and never counts toward the sync limit.
 
 ## Keyboard Shortcuts
 
